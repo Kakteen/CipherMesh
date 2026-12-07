@@ -1,0 +1,6 @@
+{
+  "name": "CipherMesh",
+  "description": "Zero-backend, end-to-end encrypted ephemeral group chatroom for GitHub Pages. All data stays strictly in memory and disappears when tabs close.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
