@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, KeyRound, Lock, ShieldCheck, Trash2, Users, ArrowRight } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Link2, Lock, ShieldCheck, Trash2, Users, ArrowRight } from 'lucide-react';
+import { parseInviteFromHash } from '../crypto/e2ee';
 import type { InviteParams } from '../types/chat';
 
 interface LobbyViewProps {
@@ -7,7 +8,7 @@ interface LobbyViewProps {
   isJoining: boolean;
   errorMessage: string | null;
   onCreateRoom: (alias: string, passphrase: string) => void;
-  onJoinInvite: (alias: string, passphrase: string) => void;
+  onJoinInvite: (alias: string, passphrase: string, overrideParams?: InviteParams) => void;
   onResetInvite: () => void;
 }
 
@@ -20,20 +21,35 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   onResetInvite,
 }) => {
   const [alias, setAlias] = useState('');
+  const [mode, setMode] = useState<'create' | 'join-link'>('create');
+  const [pastedInvite, setPastedInvite] = useState('');
   const [usePassphrase, setUsePassphrase] = useState(false);
   const [passphrase, setPassphrase] = useState('');
   const [showPassphrase, setShowPassphrase] = useState(false);
 
-  const isInviteMode = inviteParams !== null;
-  const needsPassphrase = isInviteMode ? inviteParams.requiresPassphrase : usePassphrase;
+  const parsedPastedInvite = pastedInvite.trim() ? parseInviteFromHash(pastedInvite) : null;
+  const effectiveInvite = inviteParams ?? (mode === 'join-link' ? parsedPastedInvite : null);
+  const isUrlInviteMode = inviteParams !== null;
+  const isJoinTab = isUrlInviteMode || mode === 'join-link';
+
+  const needsPassphrase = isJoinTab
+    ? Boolean(effectiveInvite?.requiresPassphrase)
+    : usePassphrase;
+
+  const invalidPastedLink =
+    !isUrlInviteMode && mode === 'join-link' && pastedInvite.trim().length > 0 && !parsedPastedInvite;
+
+  const canSubmit =
+    !isJoining &&
+    (!needsPassphrase || Boolean(passphrase.trim())) &&
+    (!isJoinTab || effectiveInvite !== null);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isJoining) return;
-    if (needsPassphrase && !passphrase.trim()) return;
+    if (!canSubmit) return;
 
-    if (isInviteMode) {
-      onJoinInvite(alias, passphrase);
+    if (isJoinTab && effectiveInvite) {
+      onJoinInvite(alias, passphrase, isUrlInviteMode ? undefined : effectiveInvite);
     } else {
       onCreateRoom(alias, usePassphrase ? passphrase : '');
     }
@@ -55,7 +71,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
             <span className="whitespace-nowrap shrink-0">Memory-only tabs</span>
           </nav>
           <div className="shrink-0">
-            {isInviteMode ? (
+            {isUrlInviteMode ? (
               <button
                 type="button"
                 onClick={onResetInvite}
@@ -78,18 +94,51 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           {/* Left Column: Primary Entry Form */}
           <section className="lg:col-span-6 bg-[#11141A] border border-[#222733] rounded-xl p-6 sm:p-8 flex flex-col justify-between">
             <div>
+              {!isUrlInviteMode && (
+                <div className="flex items-center gap-1 p-1 bg-[#090B0E] border border-[#222733] rounded-lg mb-6">
+                  <button
+                    type="button"
+                    onClick={() => setMode('create')}
+                    className={`flex-1 py-2 px-3 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      mode === 'create'
+                        ? 'bg-[#161A22] text-[#F3F4F6] border border-[#222733]'
+                        : 'text-[#9CA3AF] hover:text-[#F3F4F6]'
+                    }`}
+                  >
+                    Create Room
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('join-link')}
+                    className={`flex-1 py-2 px-3 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      mode === 'join-link'
+                        ? 'bg-[#161A22] text-[#F3F4F6] border border-[#222733]'
+                        : 'text-[#9CA3AF] hover:text-[#F3F4F6]'
+                    }`}
+                  >
+                    Join with Invite Link
+                  </button>
+                </div>
+              )}
+
               <p className="text-xs font-mono text-[#10B981] mb-2">
-                {isInviteMode ? 'Invite Link Detected' : 'Disposable Group Session'}
+                {isUrlInviteMode
+                  ? 'Invite Link Detected'
+                  : mode === 'join-link'
+                    ? 'Join Existing Session'
+                    : 'Disposable Group Session'}
               </p>
               <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#F3F4F6] mb-3">
-                {isInviteMode
+                {isJoinTab
                   ? 'Join Encrypted Room'
                   : 'Start an Ephemeral Chatroom'}
               </h1>
               <p className="text-sm text-[#9CA3AF] leading-relaxed mb-6">
-                {isInviteMode
+                {isUrlInviteMode
                   ? `Room ${inviteParams.roomId.slice(0, 8)} is keyed directly from your URL fragment. Enter a temporary alias to establish a direct peer-to-peer connection.`
-                  : 'Create a private room with a single invite link. Everything lives strictly in open tab memory and vanishes the moment participants close their tabs.'}
+                  : mode === 'join-link'
+                    ? 'Paste a CipherMesh invite link or #r=... fragment below. Keys stay locally in browser memory.'
+                    : 'Create a private room with a single invite link. Everything lives strictly in open tab memory and vanishes the moment participants close their tabs.'}
               </p>
 
               {errorMessage && (
@@ -102,6 +151,40 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               )}
 
               <form onSubmit={handleSubmit} className="space-y-5">
+                {!isUrlInviteMode && mode === 'join-link' && (
+                  <div>
+                    <label
+                      htmlFor="invite-link-input"
+                      className="block text-xs font-medium text-[#D1D5DB] mb-2"
+                    >
+                      Invite Link or Fragment
+                    </label>
+                    <div className="relative">
+                      <Link2 className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="invite-link-input"
+                        type="text"
+                        autoFocus
+                        value={pastedInvite}
+                        onChange={(e) => setPastedInvite(e.target.value)}
+                        placeholder="https://.../#r=...&k=..."
+                        className="w-full h-11 pl-10 pr-3.5 rounded-lg bg-[#090B0E] border border-[#222733] font-mono text-xs text-[#F3F4F6] placeholder-[#6B7280] focus:outline-none focus:border-[#10B981] focus:ring-1 focus:ring-[#10B981] transition-colors"
+                      />
+                    </div>
+                    {invalidPastedLink && (
+                      <p className="mt-1.5 text-xs text-[#FCA5A5]">
+                        Invalid invite format. Paste the full invite link containing #r=... and k=...
+                      </p>
+                    )}
+                    {parsedPastedInvite && (
+                      <p className="mt-1.5 text-xs text-[#10B981] font-mono">
+                        Room #{parsedPastedInvite.roomId.slice(0, 6).toUpperCase()} detected
+                        {parsedPastedInvite.requiresPassphrase ? ' · Passphrase required' : ''}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 <div>
                   <label
                     htmlFor="alias-input"
@@ -113,7 +196,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                     id="alias-input"
                     type="text"
                     maxLength={24}
-                    autoFocus
+                    autoFocus={isUrlInviteMode || mode === 'create'}
                     value={alias}
                     onChange={(e) => setAlias(e.target.value)}
                     placeholder="e.g. Kestrel, Alice, Operator"
@@ -124,7 +207,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   </p>
                 </div>
 
-                {!isInviteMode && (
+                {!isJoinTab && (
                   <div className="pt-1">
                     <label className="flex items-start gap-3 cursor-pointer select-none">
                       <input
@@ -151,7 +234,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       htmlFor="passphrase-input"
                       className="block text-xs font-medium text-[#D1D5DB] mb-2"
                     >
-                      {isInviteMode ? 'Room Passphrase Required' : 'Shared Room Passphrase'}
+                      {isJoinTab ? 'Room Passphrase Required' : 'Shared Room Passphrase'}
                     </label>
                     <div className="relative">
                       <input
@@ -177,13 +260,13 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
 
                 <button
                   type="submit"
-                  disabled={isJoining || (needsPassphrase && !passphrase.trim())}
+                  disabled={!canSubmit}
                   className="w-full h-11 px-4 rounded-lg bg-[#10B981] text-[#052E16] font-semibold text-sm flex items-center justify-center gap-2 hover:bg-[#34D399] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <span>
                     {isJoining
                       ? 'Deriving Keys & Connecting...'
-                      : isInviteMode
+                      : isJoinTab
                         ? 'Join Encrypted Room'
                         : 'Create Encrypted Room'}
                   </span>
@@ -264,7 +347,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
             <div className="mt-6 flex items-center gap-2.5 text-xs text-[#9CA3AF]">
               <Users className="w-4 h-4 text-[#6B7280] shrink-0" />
               <span>
-                Note: Public Nostr/STUN relays coordinate the initial WebRTC handshake using hashed topics and encrypted offers; once connected, chat flows peer-to-peer.
+                Public Nostr/STUN relays coordinate the initial WebRTC handshake using hashed topics and encrypted offers; once connected, chat flows peer-to-peer.
               </span>
             </div>
           </section>

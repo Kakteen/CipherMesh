@@ -5,6 +5,7 @@ import { LobbyView } from './components/LobbyView';
 import {
   buildInviteUrl,
   clearUrlFragment,
+  copyTextWithFallback,
   createInviteParams,
   parseInviteFromHash,
   sanitizeAlias,
@@ -60,16 +61,25 @@ export default function App() {
     wipeVolatileState();
   }, [wipeVolatileState]);
 
-  // Listen for URL hash changes while in lobby
+  // Listen for URL hash changes across states so pasting a new invite link works cleanly
   useEffect(() => {
     const onHashChange = () => {
-      if (lifecycle === 'lobby') {
-        setInviteParams(parseInviteFromHash(window.location.hash));
+      const parsed = parseInviteFromHash(window.location.hash);
+      if (parsed) {
+        if (parsed.roomId !== activeInvite?.roomId) {
+          void teardownController();
+          setInviteParams(parsed);
+          setLobbyError(null);
+          setNukedByAlias(null);
+          setLifecycle('lobby');
+        }
+      } else if (lifecycle === 'lobby') {
+        setInviteParams(null);
       }
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [lifecycle]);
+  }, [activeInvite?.roomId, lifecycle, teardownController]);
 
   // Guarantee immediate cleanup on tab close / navigation away
   useEffect(() => {
@@ -153,9 +163,14 @@ export default function App() {
     void connectToRoom(params, alias, passphrase);
   };
 
-  const handleJoinInvite = (alias: string, passphrase: string) => {
-    if (!inviteParams) return;
-    void connectToRoom(inviteParams, alias, passphrase);
+  const handleJoinInvite = (
+    alias: string,
+    passphrase: string,
+    overrideParams?: InviteParams,
+  ) => {
+    const target = overrideParams ?? inviteParams;
+    if (!target) return;
+    void connectToRoom(target, alias, passphrase);
   };
 
   const handleResetInvite = () => {
@@ -167,14 +182,15 @@ export default function App() {
   const handleCopyInvite = async () => {
     if (!activeInvite) return;
     const url = buildInviteUrl(activeInvite);
-    try {
-      await navigator.clipboard.writeText(url);
+    const ok = await copyTextWithFallback(url);
+    if (ok) {
       setCopiedInvite(true);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => setCopiedInvite(false), 2400);
-    } catch {
-      // Fallback copy if clipboard permission restricted
-      setRelayNotice(`Copy this invite link: ${url}`);
+    } else {
+      setRelayNotice(
+        'Clipboard access was blocked by the browser. Select and copy the invite link directly from the sidebar box.',
+      );
     }
   };
 
@@ -235,9 +251,11 @@ export default function App() {
   }
 
   if (lifecycle === 'active' && activeInvite) {
+    const inviteUrl = buildInviteUrl(activeInvite);
     return (
       <ChatRoomView
         roomIdShort={activeInvite.roomId.slice(0, 6).toUpperCase()}
+        inviteUrl={inviteUrl}
         selfAlias={selfAlias}
         selfFingerprintHex={selfFingerprintHex}
         requiresPassphrase={activeInvite.requiresPassphrase}

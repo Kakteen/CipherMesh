@@ -80,17 +80,22 @@ export function buildInviteUrl(params: InviteParams): string {
   return `${base}#r=${encodeURIComponent(params.roomId)}&k=${encodeURIComponent(params.urlSecret)}&p=${p}`;
 }
 
-export function parseInviteFromHash(hash: string): InviteParams | null {
-  if (!hash || !hash.startsWith('#')) {
+export function parseInviteFromHash(input: string): InviteParams | null {
+  if (!input) {
     return null;
   }
-  const raw = hash.slice(1);
-  if (!raw) {
+  let fragment = input.trim().replace(/&amp;/g, '&');
+  const hashIdx = fragment.indexOf('#');
+  if (hashIdx !== -1) {
+    fragment = fragment.slice(hashIdx + 1);
+  }
+  fragment = fragment.replace(/^\/+/, '');
+  if (!fragment) {
     return null;
   }
-  const search = new URLSearchParams(raw);
-  const roomId = search.get('r') ?? '';
-  const urlSecret = search.get('k') ?? '';
+  const search = new URLSearchParams(fragment);
+  const roomId = (search.get('r') ?? '').trim();
+  const urlSecret = (search.get('k') ?? '').trim();
   const p = search.get('p');
 
   if (
@@ -109,6 +114,34 @@ export function parseInviteFromHash(hash: string): InviteParams | null {
     urlSecret,
     requiresPassphrase: p === '1',
   };
+}
+
+export async function copyTextWithFallback(text: string): Promise<boolean> {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback for sandboxed iframes
+    }
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    const copied = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return copied;
+  } catch {
+    return false;
+  }
 }
 
 export function clearUrlFragment(): void {

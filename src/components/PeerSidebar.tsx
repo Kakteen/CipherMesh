@@ -5,6 +5,7 @@ import type { PeerRecord } from '../types/chat';
 
 interface PeerSidebarProps {
   roomIdShort: string;
+  inviteUrl: string;
   selfAlias: string;
   selfFingerprintHex: string;
   requiresPassphrase: boolean;
@@ -17,6 +18,7 @@ interface PeerSidebarProps {
 
 export const PeerSidebar: React.FC<PeerSidebarProps> = ({
   roomIdShort,
+  inviteUrl,
   selfAlias,
   selfFingerprintHex,
   requiresPassphrase,
@@ -53,6 +55,16 @@ export const PeerSidebar: React.FC<PeerSidebarProps> = ({
             #{roomIdShort}
           </span>
         </div>
+
+        <input
+          type="text"
+          readOnly
+          value={inviteUrl}
+          aria-label="Shareable invite link"
+          onFocus={(e) => e.currentTarget.select()}
+          onClick={(e) => e.currentTarget.select()}
+          className="w-full h-9 px-2.5 rounded-lg bg-[#090B0E] border border-[#222733] font-mono text-[11px] text-[#9CA3AF] focus:outline-none focus:border-[#10B981] focus:text-[#F3F4F6] truncate"
+        />
 
         <button
           type="button"

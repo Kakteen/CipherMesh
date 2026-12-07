@@ -29,6 +29,7 @@ import { PeerSidebar } from './PeerSidebar';
 
 interface ChatRoomViewProps {
   roomIdShort: string;
+  inviteUrl: string;
   selfAlias: string;
   selfFingerprintHex: string;
   requiresPassphrase: boolean;
@@ -59,6 +60,7 @@ function formatTime(ts: number): string {
 
 export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
   roomIdShort,
+  inviteUrl,
   selfAlias,
   selfFingerprintHex,
   requiresPassphrase,
@@ -276,6 +278,7 @@ export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
         <aside className="hidden md:block w-[280px] shrink-0 border-r border-[#222733]">
           <PeerSidebar
             roomIdShort={roomIdShort}
+            inviteUrl={inviteUrl}
             selfAlias={selfAlias}
             selfFingerprintHex={selfFingerprintHex}
             requiresPassphrase={requiresPassphrase}
@@ -296,6 +299,7 @@ export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
             <div className="relative w-72 max-w-[85vw] h-full border-r border-[#222733] z-10">
               <PeerSidebar
                 roomIdShort={roomIdShort}
+                inviteUrl={inviteUrl}
                 selfAlias={selfAlias}
                 selfFingerprintHex={selfFingerprintHex}
                 requiresPassphrase={requiresPassphrase}
@@ -376,19 +380,28 @@ export const ChatRoomView: React.FC<ChatRoomViewProps> = ({
                       Share your invite link with up to 7 other people. No message history is buffered on any server—new messages appear live once peers connect.
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                    <input
+                      type="text"
+                      readOnly
+                      value={inviteUrl}
+                      aria-label="Room invite link"
+                      onFocus={(e) => e.currentTarget.select()}
+                      onClick={(e) => e.currentTarget.select()}
+                      className="flex-1 min-w-0 h-10 px-3 rounded-lg bg-[#090B0E] border border-[#222733] font-mono text-xs text-[#D1D5DB] focus:outline-none focus:border-[#10B981] truncate"
+                    />
                     <button
                       type="button"
                       onClick={onCopyInvite}
-                      className="h-10 px-4 rounded-lg bg-[#10B981] text-[#052E16] text-xs font-semibold flex items-center gap-2 hover:bg-[#34D399] transition-colors cursor-pointer"
+                      className="h-10 px-4 rounded-lg bg-[#10B981] text-[#052E16] text-xs font-semibold flex items-center justify-center gap-2 hover:bg-[#34D399] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                     >
                       {copiedInvite ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                       <span>{copiedInvite ? 'Invite Link Copied' : 'Copy Invite Link'}</span>
                     </button>
-                    <span className="text-xs text-[#6B7280]">
-                      Key stays strictly in URL <code className="font-mono text-[#9CA3AF]">#fragment</code>
-                    </span>
                   </div>
+                  <p className="text-xs text-[#6B7280]">
+                    Key stays strictly in URL <code className="font-mono text-[#9CA3AF]">#fragment</code>
+                  </p>
                 </div>
               )}
 

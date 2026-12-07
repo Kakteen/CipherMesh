@@ -30,8 +30,19 @@ import type {
 export const MAX_ROOM_PARTICIPANTS = 8;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB hard cap
 const FILE_CHUNK_BYTES = 24 * 1024; // 24 KB raw per encrypted chunk
-const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
+const MAX_CLOCK_SKEW_MS = 15 * 60 * 1000;
 const APP_ID = 'ciphermesh.e2ee.v1';
+
+// Deterministic set of verified, responsive public Nostr relays so all peers share identical signaling relays
+const VERIFIED_NOSTR_RELAYS = [
+  'wss://relay.primal.net',
+  'wss://relay.snort.social',
+  'wss://nos.lol',
+  'wss://bucket.coracle.social',
+  'wss://relay.angor.io',
+  'wss://yabu.me',
+  'wss://relay.notoshi.win',
+];
 
 interface HelloPayload {
   alias: string;
@@ -102,6 +113,7 @@ export class EncryptedRoomController {
   private identity: EphemeralIdentity | null = null;
   private roomId = '';
   private selfPeerId = '';
+  private selfPeerIdReady: Promise<string> | null = null;
   private selfAlias = 'Anonymous';
   private destroyed = false;
 
@@ -110,6 +122,7 @@ export class EncryptedRoomController {
   private incomingFiles = new Map<string, PendingFileAssembly>();
   private createdBlobUrls = new Set<string>();
   private typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private helloRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   private sendEnvelopeAction:
     | ((data: EncryptedWireEnvelope, targetPeerId?: string) => Promise<void>)
@@ -143,10 +156,16 @@ export class EncryptedRoomController {
         maxUsers: MAX_ROOM_PARTICIPANTS,
         password: derived.signalingPassword,
         maxReceiveBytes: 12 * 1024 * 1024,
+        relayConfig: {
+          urls: VERIFIED_NOSTR_RELAYS,
+          redundancy: VERIFIED_NOSTR_RELAYS.length,
+          warnOnRelayFailure: false,
+        },
         rtcConfig: {
           iceServers: [
             { urls: 'stun:stun.l.google.com:19302' },
             { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:stun2.l.google.com:19302' },
             { urls: 'stun:stun.cloudflare.com:3478' },
           ],
         },
@@ -162,17 +181,13 @@ export class EncryptedRoomController {
       await wire.send(envelope, targetPeerId ? { target: targetPeerId } : undefined);
     };
 
-    const selfInfo = await room.getSelf();
-    if (this.destroyed) {
-      await room.leave().catch(() => undefined);
-      return;
-    }
-    this.selfPeerId = selfInfo.peerId;
+    const selfInfoPromise = room.getSelf();
+    this.selfPeerIdReady = selfInfoPromise.then((info) => {
+      this.selfPeerId = info.peerId;
+      return info.peerId;
+    });
 
-    const selfHex = (await sha256Hex(identity.publicKeySpki)).slice(0, 12).toUpperCase();
-    const formattedSelfHex = selfHex.match(/.{1,2}/g)?.join(':') ?? selfHex;
-    this.callbacks.onSelfReady(this.selfPeerId, formattedSelfHex);
-
+    // Register listeners synchronously before awaiting room.getSelf() so zero early messages/joins are missed
     wire.onMessage((envelope, context) => {
       void this.handleIncomingEnvelope(envelope, context.peerId);
     });
@@ -193,7 +208,7 @@ export class EncryptedRoomController {
         });
         this.emitPeers();
       }
-      void this.sendHello(peerId);
+      void this.sendHelloWithRetry(peerId);
     });
 
     room.onPeerLeave(({ peerId }) => {
@@ -204,6 +219,11 @@ export class EncryptedRoomController {
       if (timer) {
         clearTimeout(timer);
         this.typingTimers.delete(peerId);
+      }
+      const helloTimer = this.helloRetryTimers.get(peerId);
+      if (helloTimer) {
+        clearTimeout(helloTimer);
+        this.helloRetryTimers.delete(peerId);
       }
       // Clean up any partial incoming transfers from this peer
       for (const [fileId, transfer] of this.incomingFiles.entries()) {
@@ -252,10 +272,20 @@ export class EncryptedRoomController {
       }
     });
 
+    await selfInfoPromise;
+    if (this.destroyed) {
+      await room.leave().catch(() => undefined);
+      return;
+    }
+
+    const selfHex = (await sha256Hex(identity.publicKeySpki)).slice(0, 12).toUpperCase();
+    const formattedSelfHex = selfHex.match(/.{1,2}/g)?.join(':') ?? selfHex;
+    this.callbacks.onSelfReady(this.selfPeerId, formattedSelfHex);
+
     await room.ready;
     if (this.destroyed) return;
 
-    // Greet any peers already discovered during room.ready
+    // Greet any peers already connected before or during room.ready
     const currentPeers = Object.keys(room.getPeers());
     for (const peerId of currentPeers) {
       if (!this.peers.has(peerId)) {
@@ -271,7 +301,7 @@ export class EncryptedRoomController {
           handshakeComplete: false,
         });
       }
-      void this.sendHello(peerId);
+      void this.sendHelloWithRetry(peerId);
     }
     this.emitPeers();
   }
@@ -473,6 +503,11 @@ export class EncryptedRoomController {
     }
     this.typingTimers.clear();
 
+    for (const timer of this.helloRetryTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.helloRetryTimers.clear();
+
     for (const url of this.createdBlobUrls) {
       URL.revokeObjectURL(url);
     }
@@ -489,6 +524,7 @@ export class EncryptedRoomController {
     this.seenEnvelopeIds.clear();
     this.roomAesKey = null;
     this.identity = null;
+    this.selfPeerIdReady = null;
     this.sendEnvelopeAction = null;
 
     if (this.room) {
@@ -496,6 +532,27 @@ export class EncryptedRoomController {
       this.room = null;
       await activeRoom.leave().catch(() => undefined);
     }
+  }
+
+  private async sendHelloWithRetry(targetPeerId: string): Promise<void> {
+    if (this.destroyed) return;
+    if (!this.selfPeerId && this.selfPeerIdReady) {
+      await this.selfPeerIdReady.catch(() => '');
+    }
+    await this.sendHello(targetPeerId);
+
+    const existingTimer = this.helloRetryTimers.get(targetPeerId);
+    if (existingTimer) clearTimeout(existingTimer);
+
+    const retryTimer = setTimeout(() => {
+      this.helloRetryTimers.delete(targetPeerId);
+      if (this.destroyed) return;
+      const peer = this.peers.get(targetPeerId);
+      if (peer && !peer.handshakeComplete) {
+        void this.sendHello(targetPeerId);
+      }
+    }, 1500);
+    this.helloRetryTimers.set(targetPeerId, retryTimer);
   }
 
   private async sendHello(targetPeerId: string): Promise<void> {
@@ -743,6 +800,12 @@ export class EncryptedRoomController {
       isTyping: false,
       handshakeComplete: true,
     });
+
+    const existingTimer = this.helloRetryTimers.get(senderPeerId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.helloRetryTimers.delete(senderPeerId);
+    }
 
     this.emitPeers();
 
